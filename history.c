@@ -1,26 +1,51 @@
 #include "history.h"
 #include "board.h"
+#include <stdio.h>
 
 struct history_type {
+    size_t index;
+    size_t top;
+    void  *data[];
 };
 
-History history_create ( )
-{
-    History history = malloc( sizeof(struct history_type) );
-    if ( history == NULL )
+History history_create(size_t length) {
+    History history =
+        malloc(sizeof(struct history_type) + sizeof(void *) * length);
+    if (history == NULL) {
+        perror("Out of memory");
         return NULL;
+    }
+
+    history->index = 0;
+    history->top = 0;
+
     return history;
 }
 
-void history_make_move ( History h,  Board b, int i0, int j0, int iF, int jF )
-{
-    char orig = board_get_piece_at( b, i0, j0 );
-    if ( orig == EMPTY_TILE ) {
-        return;
-    }
-    char dest = board_get_piece_at( b, iF, jF );
-
-    board_set_piece_at( b, EMPTY_TILE, i0, j0 );
-    board_set_piece_at( b, orig, iF, jF );
+void history_push(History h, void *data) {
+    h->data[h->index] = data;
+    h->index++;
+    h->top = h->index;
 }
 
+void *history_prev_n(History h, int num) {
+    if (h->index - num <= 0) {
+        return NULL;
+    }
+
+    h->index -= num;
+    return h->data[h->index - 1];
+}
+
+void *history_next_n(History h, int num) {
+    if (h->index + num >= h->top) {
+        return NULL;
+    }
+
+    h->index += num;
+    return h->data[h->index - 1];
+}
+
+void *history_prev(History h) { return history_prev_n(h, 1); }
+
+void *history_next(History h) { return history_next_n(h, 1); }

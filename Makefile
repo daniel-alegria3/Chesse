@@ -11,10 +11,10 @@ LDLIBS = -lraylib -lGL -lm -lpthread -ldl -lrt -lX11
 chesse: ${OBJ}
 	${CC} ${OBJ} ${LDLIBS} -ggdb -o chesse
 
-chesse.o: chesse.c  board.h history.h
+chesse.o: chesse.c  board.h
 	${CC} -c chesse.c
 
-board.o: board.c  board.h
+board.o: board.c  board.h history.h
 	${CC} -c board.c
 
 history.o: history.c  history.h
