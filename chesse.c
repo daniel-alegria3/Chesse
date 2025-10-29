@@ -72,9 +72,7 @@ int main(void) {
             lifted_coords->y = GetMouseY();
             lifted_i = lifted_coords->y / tile_length;
             lifted_j = lifted_coords->x / tile_length;
-            lifted_piece =
-                board_get_piece_at(board, lifted_coords->y / tile_length,
-                                   lifted_coords->x / tile_length);
+            lifted_piece = board_lift_piece(board, lifted_i, lifted_j);
             printf("pressed at: (%3d, %3d)\n", lifted_i, lifted_j);
         }
 
@@ -89,9 +87,7 @@ int main(void) {
             int dest_i = GetMouseY() / tile_length;
             int dest_j = GetMouseX() / tile_length;
             printf("released at: (%3d, %3d)\n", dest_i, dest_j);
-            if (dest_i != lifted_i || dest_j != lifted_j) {
-                board_move_piece(board, lifted_i, lifted_j, dest_i, dest_j);
-            }
+            board_move_piece(board, lifted_i, lifted_j, dest_i, dest_j);
         }
 
         /// Draw
@@ -103,8 +99,8 @@ int main(void) {
         draw_pieces(board);
         if (lifted_piece != '\0') {
             draw_tile(lifted_i, lifted_j);
+            draw_lifted_piece(lifted_piece, lifted_coords->x, lifted_coords->y);
         }
-        draw_lifted_piece(lifted_piece, lifted_coords->x, lifted_coords->y);
 
         EndDrawing();
     }

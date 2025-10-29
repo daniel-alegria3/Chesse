@@ -1,5 +1,4 @@
 #include "history.h"
-#include "board.h"
 #include <stdio.h>
 
 struct history_type {
