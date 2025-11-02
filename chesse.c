@@ -45,7 +45,7 @@ int main(void) {
     piece_length = PIECE_TILE_SCALE * tile_length;
 
     /// Board
-    Board board = board_create(NULL);
+    Board board = board_create(NULL, 'b');
     board_print(board);
 
     // Initialization
@@ -62,9 +62,16 @@ int main(void) {
     int      lifted_i, lifted_j;
     Vector2 *lifted_coords = malloc(sizeof(Vector2));
 
+    bool next_frame_move_bot = false;
+
     /// Mouse position
     while (!WindowShouldClose()) // Detect window close button or ESC key
     {
+        if (next_frame_move_bot) {
+            board_move_bot_piece(board);
+            next_frame_move_bot = false;
+        }
+
         /// Update
         ///---------------------------------------------------------------------
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && lifted_piece == '\0') {
@@ -87,7 +94,8 @@ int main(void) {
             int dest_i = GetMouseY() / tile_length;
             int dest_j = GetMouseX() / tile_length;
             printf("released at: (%3d, %3d)\n", dest_i, dest_j);
-            board_move_piece(board, lifted_i, lifted_j, dest_i, dest_j);
+            next_frame_move_bot =
+                board_move_piece(board, lifted_i, lifted_j, dest_i, dest_j);
         }
 
         /// Draw

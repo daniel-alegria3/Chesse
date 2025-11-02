@@ -16,20 +16,32 @@ struct board_type {
         char one[64];
         char two[8][8];
     } table;
-    char             turn; // 'w' | 'b'
-    char             bot;  // 'w' | 'b' | '\0'
+    char turn;             // 'w' | 'b'
+    char castling[4 + 1];  // 'KQkq' | '-'
+    char enpassant[2 + 1]; // 'e4' | '-'
+    int  halfmove;         // resets on pawn move or capture
+    int  fullmove;         // inc after black's move
+
+    char             bot; // 'w' | 'b' | '\0'
     History          history;
     StockfishProcess engine; // Add Stockfish process
 };
 
 /// ADT Funtions
-Board board_create(const char *fenstring) {
+Board board_create(const char *fenstring, char bot) {
     Board board = malloc(sizeof(struct board_type));
     if (board == NULL)
         return NULL;
 
+    if (fenstring == NULL) {
+        board_load_fenstring(board, START_FEN);
+    } else {
+        // printf("%s", fenstring);
+        board_load_fenstring(board, fenstring);
+    }
+
     board->turn = 'w';
-    board->bot = 'b';
+    board->bot = bot;
     board->history = history_create(1024);
 
     // Initialize Stockfish engine
@@ -51,11 +63,9 @@ Board board_create(const char *fenstring) {
         }
     }
 
-    if (fenstring == NULL)
-        board_load_fenstring(board, START_FEN);
-    else
-        // printf("%s", fenstring);
-        board_load_fenstring(board, fenstring);
+    if (board->bot == board->turn) {
+        board_move_bot_piece(board);
+    }
 
     return board;
 }
@@ -66,10 +76,10 @@ void board_load_fenstring(Board b, const char *fenstring) {
     }
 
     char piece_placement[128];
-    char active_color;
 
-    // Parse just the first two fields (piece placement and active color)
-    if (sscanf(fenstring, "%s %c", piece_placement, &active_color) < 2) {
+    // Parse just the fenstring fields
+    if (sscanf(fenstring, "%s %c %4s %2s %d %d", piece_placement, &b->turn,
+               b->castling, b->enpassant, &b->halfmove, &b->fullmove) < 6) {
         fprintf(stderr, "Invalid FEN string\n");
         return;
     }
@@ -94,18 +104,29 @@ void board_load_fenstring(Board b, const char *fenstring) {
         }
     }
 
-    // Set turn
-    b->turn = active_color;
-
-    // Sync with Stockfish
-    char cmd[512];
-    snprintf(cmd, sizeof(cmd), "position fen %s", fenstring);
-    stockfish_send(b->engine, cmd);
-
-    char buffer[STOCKFISH_BUFFER_SIZE];
-    stockfish_send(b->engine, "isready");
-    stockfish_read_until(b->engine, "readyok", buffer, STOCKFISH_BUFFER_SIZE,
-                         1000);
+    // Normalize castling string to always be 4 chars
+    if (b->castling[0] == '-' && b->castling[1] == '\0') {
+        strcpy(b->castling, "----");
+    } else {
+        char temp[5] = "----";
+        for (int i = 0; b->castling[i] && b->castling[i] != '-'; i++) {
+            switch (b->castling[i]) {
+            case 'K':
+                temp[0] = 'K';
+                break;
+            case 'Q':
+                temp[1] = 'Q';
+                break;
+            case 'k':
+                temp[2] = 'k';
+                break;
+            case 'q':
+                temp[3] = 'q';
+                break;
+            }
+        }
+        strcpy(b->castling, temp);
+    }
 }
 
 void board_get_fenstring(Board b, char *fenstring) {
@@ -113,33 +134,58 @@ void board_get_fenstring(Board b, char *fenstring) {
         return;
     }
 
-    // Send 'd' command to display board state (includes FEN)
-    stockfish_send(b->engine, "d");
+    char *fens = fenstring;
+    char *tabs = b->table.one;
 
-    char buffer[STOCKFISH_BUFFER_SIZE];
-    usleep(50000); // Wait 50ms for response
-    ssize_t n = stockfish_read(b->engine, buffer, STOCKFISH_BUFFER_SIZE);
-
-    if (n > 0) {
-        // Parse the 'd' command output to extract FEN
-        // Format: "Fen: rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0
-        // 1"
-        char *fen_line = strstr(buffer, "Fen:");
-        if (fen_line) {
-            fen_line += 4; // Skip "Fen:"
-            while (*fen_line == ' ')
-                fen_line++; // Skip spaces
-
-            // Copy FEN string until newline
-            int i = 0;
-            while (fen_line[i] != '\n' && fen_line[i] != '\0' && i < 255) {
-                fenstring[i] = fen_line[i];
-                i++;
+    int i = 0;
+    int num = 0;
+    while (tabs < b->table.one + 64) {
+        if (i == 8) {
+            if (num != 0) {
+                *fens++ = itoc(num);
+                num = 0;
             }
-            fenstring[i] = '\0';
-            return;
+            *fens++ = '/';
+            i = 0;
+        }
+
+        if (*tabs == EMPTY_TILE) {
+            ++num;
+            ++tabs;
+            ++i;
+            continue;
+        }
+
+        if (num != 0) {
+            *fens++ = itoc(num);
+            num = 0;
+        }
+
+        *fens++ = *tabs++;
+        ++i;
+    }
+
+    // Add final empty squares count if needed
+    if (num != 0) {
+        *fens++ = itoc(num);
+    }
+
+    // Castling
+    char castling_fen[5];
+    int  idx = 0;
+    for (int i = 0; i < 4; i++) {
+        if (b->castling[i] != '-') {
+            castling_fen[idx++] = b->castling[i];
         }
     }
+    if (idx == 0) {
+        castling_fen[idx++] = '-';
+    }
+    castling_fen[idx] = '\0';
+
+    // Finally
+    sprintf(fens, " %c %4s %2s %d %d", b->turn, castling_fen, b->enpassant,
+            b->halfmove, b->fullmove);
 }
 
 void board_get_table(Board b, char *table) {
@@ -151,9 +197,6 @@ void board_get_table(Board b, char *table) {
         *table++ = *tabs++;
     }
     *table = '\0';
-
-    /// Rook castle and other info
-    // === code ===
 }
 
 void board_print(Board b) {
@@ -184,6 +227,10 @@ static int is_piece_in_turn(Board b, char piece) {
 }
 
 char board_lift_piece(Board b, int i, int j) {
+    if (b->turn == b->bot) {
+        return '\0';
+    }
+
     const char piece = board_get_piece_at(b, i, j);
     if (is_piece_in_turn(b, piece)) {
         return piece;
@@ -192,38 +239,109 @@ char board_lift_piece(Board b, int i, int j) {
     }
 }
 
-void board_move_piece(Board b, int orig_i, int orig_j, int dest_i, int dest_j) {
-
+int board_move_piece(Board b, int orig_i, int orig_j, int dest_i, int dest_j) {
     if (dest_i == orig_i && dest_j == orig_j) {
-        return;
+        return 0;
     }
 
     char orig_piece = board_get_piece_at(b, orig_i, orig_j);
     if (!is_piece_in_turn(b, orig_piece)) {
-        return;
+        return 0;
     }
 
-    char dest_piece = board_get_piece_at(b, dest_i, dest_j);
+    // TODO: Add legal move validation here
+    // if (!is_legal_move(b, orig_i, orig_j, dest_i, dest_j)) {
+    //     return 0;
+    // }
 
+    char dest_piece = board_get_piece_at(b, dest_i, dest_j);
     board_set_piece_at(b, EMPTY_TILE, orig_i, orig_j);
     board_set_piece_at(b, orig_piece, dest_i, dest_j);
 
-    char move[5];
-    move[0] = orig_j + 'a';
-    move[1] = 7 - orig_i + '1';
-    move[2] = dest_j + 'a';
-    move[3] = 7 - dest_i + '1';
-    move[4] = '\0';
-    printf("HUMAN_MOVEEE: %s-\n", move);
-    board_apply_uci_move(b, move);
+    printf("MOVEEE: %d, %d, %d, %d\n", orig_i, orig_j, dest_i, dest_j);
 
+    // turn switch
     b->turn = b->turn == 'w' ? 'b' : 'w';
 
+    // castling
+    // b->castling = "KQkq"
+    if (orig_piece == 'K') {
+        b->castling[0] = '-';
+        b->castling[1] = '-';
+    } else if (orig_piece == 'k') {
+        b->castling[2] = '-';
+        b->castling[3] = '-';
+    } else if (orig_piece == 'R') {
+        if (orig_i == 7 && orig_j == 7) {
+            b->castling[0] = '-';
+        } else if (orig_i == 7 && orig_j == 0) {
+            b->castling[1] = '-';
+        }
+    } else if (orig_piece == 'r') {
+        if (orig_i == 0 && orig_j == 7) {
+            b->castling[2] = '-';
+        } else if (orig_i == 0 && orig_j == 0)
+            b->castling[3] = '-';
+    }
+    if (dest_piece == 'R') {
+        if (dest_i == 7 && dest_j == 7) {
+            b->castling[0] = '-';
+        } else if (dest_i == 7 && dest_j == 0) {
+            b->castling[1] = '-';
+        }
+    } else if (dest_piece == 'r') {
+        if (dest_i == 0 && dest_j == 7) {
+            b->castling[2] = '-';
+        } else if (dest_i == 0 && dest_j == 0) {
+            b->castling[3] = '-';
+        }
+    }
+
+    // enpassant
+    if ((orig_piece == 'P' || orig_piece == 'p') &&
+        ((dest_i == 3 && orig_i == 1) || (dest_i == 4 && orig_i == 6))) {
+        int enpassant_i = orig_i == 1 ? 2 : 5;
+        b->enpassant[0] = orig_j + 'a';
+        b->enpassant[1] = 7 - (enpassant_i) + '1';
+        b->enpassant[2] = '\0';
+    } else {
+        b->enpassant[0] = '-';
+        b->enpassant[1] = '\0';
+    }
+
+    // halfmove
+    b->halfmove++;
+    if (dest_piece != EMPTY_TILE && (orig_piece != 'P' || orig_piece != 'p')) {
+        b->halfmove = 0;
+    }
+
+    // fullmove
+    if (b->turn == 'w') {
+        b->fullmove++;
+    }
+
+    return 1;
+}
+
+void board_move_bot_piece(Board b) {
     if (b->turn == b->bot) {
+        char move[5];
         board_get_bot_move(b, move);
-        printf("BOT_MOVEEE: %s-\n", move);
-        board_apply_uci_move(b, move);
-        b->turn = b->turn == 'w' ? 'b' : 'w';
+
+        // Parse UCI move format (e.g., "e2e4")
+        int orig_file = move[0] - 'a';
+        int orig_rank = move[1] - '1';
+        int dest_file = move[2] - 'a';
+        int dest_rank = move[3] - '1';
+
+        // Convert to board coordinates (assuming 0,0 is top-left)
+        int orig_i = 7 - orig_rank;
+        int orig_j = orig_file;
+        int dest_i = 7 - dest_rank;
+        int dest_j = dest_file;
+
+        printf("BOT_");
+        board_move_piece(b, orig_i, orig_j, dest_i, dest_j);
     }
 }
 
@@ -254,29 +372,6 @@ int board_get_bot_move(Board b, char *move_str) {
     }
 
     return -1;
-}
-
-int board_apply_uci_move(Board b, const char *uci_move) {
-    if (strlen(uci_move) < 4) {
-        return -1;
-    }
-
-    // Parse UCI move format (e.g., "e2e4")
-    int orig_file = uci_move[0] - 'a';
-    int orig_rank = uci_move[1] - '1';
-    int dest_file = uci_move[2] - 'a';
-    int dest_rank = uci_move[3] - '1';
-
-    // Convert to board coordinates (assuming 0,0 is top-left)
-    int orig_i = 7 - orig_rank;
-    int orig_j = orig_file;
-    int dest_i = 7 - dest_rank;
-    int dest_j = dest_file;
-
-    // TODO: APPLY MOVE TO STOCKFISH PROCESS
-    printf("COORSSS: %d, %d, %d, %d\n", orig_i, orig_j, dest_i, dest_j);
-    board_move_piece(b, orig_i, orig_j, dest_i, dest_j);
-    return 0;
 }
 
 void board_destroy(Board b) {
