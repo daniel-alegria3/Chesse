@@ -226,6 +226,46 @@ static int is_piece_in_turn(Board b, char piece) {
     }
 }
 
+static int is_legal_move(Board b, int orig_i, int orig_j, int dest_i,
+                         int dest_j) {
+    if (b->engine == NULL) {
+        return 1;
+    }
+
+    char move_uci[6];
+    char orig_file = orig_j + 'a';
+    char orig_rank = (7 - orig_i) + '1';
+    char dest_file = dest_j + 'a';
+    char dest_rank = (7 - dest_i) + '1';
+    snprintf(move_uci, sizeof(move_uci), "%c%c%c%c", orig_file, orig_rank,
+             dest_file, dest_rank);
+
+    char fen[256];
+    board_get_fenstring(b, fen);
+
+    char position_cmd[512];
+    snprintf(position_cmd, sizeof(position_cmd), "position fen %s", fen);
+    stockfish_send(b->engine, position_cmd);
+
+    stockfish_send(b->engine, "go perft 1");
+
+    char buffer[STOCKFISH_BUFFER_SIZE];
+    if (stockfish_read_until(b->engine, "Nodes searched:", buffer,
+                             STOCKFISH_BUFFER_SIZE, 2000) > 0) {
+        char search_pattern[16];
+        snprintf(search_pattern, sizeof(search_pattern), "\n%s:", move_uci);
+        if (strstr(buffer, search_pattern) != NULL) {
+            return 1;
+        }
+        snprintf(search_pattern, sizeof(search_pattern), "%s:", move_uci);
+        if (strncmp(buffer, search_pattern, strlen(search_pattern)) == 0) {
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
 char board_lift_piece(Board b, int i, int j) {
     if (b->turn == b->bot) {
         return '\0';
@@ -249,10 +289,9 @@ int board_move_piece(Board b, int orig_i, int orig_j, int dest_i, int dest_j) {
         return 0;
     }
 
-    // TODO: Add legal move validation here
-    // if (!is_legal_move(b, orig_i, orig_j, dest_i, dest_j)) {
-    //     return 0;
-    // }
+    if (!is_legal_move(b, orig_i, orig_j, dest_i, dest_j)) {
+        return 0;
+    }
 
     char dest_piece = board_get_piece_at(b, dest_i, dest_j);
     board_set_piece_at(b, EMPTY_TILE, orig_i, orig_j);
